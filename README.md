@@ -7,6 +7,7 @@ It is designed for repeatable local asset workflows:
 - save reusable API profiles for base URL, model, image size, quality, and proxy settings;
 - keep API keys outside project repositories;
 - generate raster originals from JSONL prompt files;
+- optionally use resumable asynchronous image tasks for slow generations;
 - compress generated outputs through the bundled `tinify-cli` dependency;
 - resume interrupted runs without regenerating completed files.
 
@@ -24,7 +25,7 @@ Check the CLI:
 imgasset --help
 ```
 
-Node.js 20 or newer is required.
+Node.js 20.18.1 or newer is required.
 
 ## Quick Start
 
@@ -146,6 +147,37 @@ When a job includes `images` or `mask`, `imgasset` calls the image edits endpoin
 
 The `out` path is resolved inside the raw output directory. Parent-directory escapes are rejected.
 
+## Asynchronous Image Tasks
+
+Compatible gateways such as Sub2API can accept long-running image requests as asynchronous tasks. This avoids holding one HTTP connection open while a high-quality, large image is generated.
+
+Enable async transport explicitly on a profile:
+
+```bash
+imgasset profile set sub2api \
+  --base-url https://api.example.com/v1 \
+  --model gpt-image-2 \
+  --transport async \
+  --task-timeout-seconds 1920 \
+  --default
+```
+
+It can also be selected for one command without changing the profile:
+
+```bash
+imgasset generate prompts.jsonl --transport async
+```
+
+Existing profiles default to `sync`. Async mode never silently falls back to synchronous generation.
+
+For Sub2API, the server must have asynchronous image object storage enabled and the API key group must support image generation. Sub2API `v0.1.162` or newer is recommended. The same API key must be used to submit and poll a task.
+
+The first status query occurs 60 seconds after submission. Polling then uses 30-second intervals, shortens to 20 seconds after 2.5 minutes, 10 seconds after 3.5 minutes, and 5 seconds after 5 minutes. A larger server `Retry-After` value is always respected.
+
+Accepted task IDs are stored in `.imgasset-tasks.json` next to the raw output directory. If the CLI or network is interrupted, rerunning the same job resumes the task instead of submitting another paid generation. The checkpoint contains no API keys or signed image URLs and is removed after the image is downloaded and atomically written.
+
+See [Asynchronous Image Tasks](docs/async-image-tasks.md) for the complete protocol, retry, recovery, and security design.
+
 ## Prompt Templates
 
 `imgasset` includes a small built-in Prompt Gallery for reusable image prompt templates.
@@ -225,6 +257,10 @@ Optional project config:
   "profile": "default",
   "rawDir": "temp/imgasset/article/raw",
   "publishDir": "public/assets/article",
+  "generation": {
+    "transport": "async",
+    "taskTimeoutSeconds": 1920
+  },
   "compress": {
     "format": "jpeg",
     "background": "white",
@@ -239,6 +275,7 @@ Recommended `.gitignore` entries for consuming projects:
 
 ```gitignore
 temp/
+.imgasset-tasks.json
 .env
 .env.*
 ```
