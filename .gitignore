@@ -6,6 +6,7 @@ coverage/
 # Local runtime data and generated originals.
 temp/
 tmp/
+.imgasset-tasks.json
 .env
 .env.*
 !.env.example

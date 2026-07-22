@@ -77,8 +77,10 @@ function createProgram(runtime: Runtime): Command {
     .option("--size <size>", "image size, for example 1536x1024")
     .option("--quality <quality>", "image quality")
     .option("--output-format <format>", "API output format")
+    .option("--transport <mode>", "image transport: sync or async")
     .option("--proxy <url>", "HTTP proxy URL")
     .option("--timeout-seconds <seconds>", "request timeout in seconds", parseInteger)
+    .option("--task-timeout-seconds <seconds>", "async task timeout in seconds", parseInteger)
     .option("--retries <count>", "retry count", parseInteger)
     .option("--default", "make this the default profile")
     .action(async (name, options) => setProfile(name, options, runtime));
@@ -186,6 +188,7 @@ function createProgram(runtime: Runtime): Command {
     .option("--profile <name>", "profile name")
     .option("--raw-dir <dir>", "directory for generated originals")
     .option("--project-config <path>", "project config path", "imgasset.config.json")
+    .option("--transport <mode>", "image transport override: sync or async")
     .option("--skip-existing", "skip existing raw outputs")
     .option("--force", "overwrite existing raw outputs")
     .action(async (prompts, options) => generateCommand(prompts, options, runtime));
@@ -209,6 +212,7 @@ function createProgram(runtime: Runtime): Command {
     .option("--raw-dir <dir>", "directory for generated originals")
     .option("--publish-dir <dir>", "publish output directory")
     .option("--project-config <path>", "project config path", "imgasset.config.json")
+    .option("--transport <mode>", "image transport override: sync or async")
     .option("--format <format>", "same, webp, avif, jpeg, png, or smallest")
     .option("--background <color>", "white, black, or #rrggbb")
     .option("--suffix <text>", "suffix before output extension")
@@ -253,8 +257,10 @@ async function setProfile(name: string, options: Record<string, unknown>, runtim
       size: stringOption(options.size),
       quality: stringOption(options.quality),
       outputFormat: stringOption(options.outputFormat),
+      transport: parseImageTransport(options.transport),
       proxy: stringOption(options.proxy),
       timeoutSeconds: numberOption(options.timeoutSeconds),
+      taskTimeoutSeconds: numberOption(options.taskTimeoutSeconds),
       retries: numberOption(options.retries)
     })
   };
@@ -282,7 +288,7 @@ async function listProfiles(runtime: Runtime): Promise<void> {
     const keyStatus = secrets.profiles[name]?.apiKey ? "yes" : "no";
     writeLine(
       runtime.stdout,
-      `${name}${defaultMark}: baseURL=${profile.baseURL || DEFAULT_PROFILE.baseURL}, model=${profile.model || DEFAULT_PROFILE.model}, secret=${keyStatus}`
+      `${name}${defaultMark}: baseURL=${profile.baseURL || DEFAULT_PROFILE.baseURL}, model=${profile.model || DEFAULT_PROFILE.model}, transport=${profile.transport || DEFAULT_PROFILE.transport}, secret=${keyStatus}`
     );
   }
 }
@@ -591,6 +597,7 @@ async function doctorCommand(options: Record<string, unknown>, runtime: Runtime)
   writeLine(runtime.stdout, `Config path: ${appPath} (${(await pathExists(appPath)) ? "found" : "missing"})`);
   writeLine(runtime.stdout, `Secrets path: ${secretPath} (${(await pathExists(secretPath)) ? "found" : "missing"})`);
   writeLine(runtime.stdout, `Profile: ${profileName}${profile ? "" : " (missing)"}`);
+  writeLine(runtime.stdout, `Transport: ${project.generation?.transport || profile?.transport || DEFAULT_PROFILE.transport}`);
   writeLine(runtime.stdout, `API key: ${maskSecret(secret)}`);
   writeLine(runtime.stdout, `Proxy: ${profile?.proxy || project.generation?.proxy || "(not set)"}`);
   writeLine(runtime.stdout, `tinify-cli: ${(await verifyTinify(runtime)) ? "ok" : "missing"}`);
@@ -636,8 +643,10 @@ async function resolveGeneration(
     size: merged.size || DEFAULT_PROFILE.size,
     quality: merged.quality || DEFAULT_PROFILE.quality,
     outputFormat: merged.outputFormat || DEFAULT_PROFILE.outputFormat,
+    transport: parseImageTransport(options.transport) || merged.transport || DEFAULT_PROFILE.transport,
     proxy: merged.proxy,
     timeoutSeconds: merged.timeoutSeconds || DEFAULT_PROFILE.timeoutSeconds,
+    taskTimeoutSeconds: merged.taskTimeoutSeconds || DEFAULT_PROFILE.taskTimeoutSeconds,
     retries: merged.retries ?? DEFAULT_PROFILE.retries,
     apiKey,
     rawDir: resolve(runtime.cwd, rawDir),
@@ -688,6 +697,16 @@ function parsePositiveInteger(value: string): number {
     throw new CliError(`Expected a positive integer, got ${value}.`);
   }
   return parsed;
+}
+
+function parseImageTransport(value: unknown): "sync" | "async" | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  if (value === "sync" || value === "async") {
+    return value;
+  }
+  throw new CliError(`Expected image transport "sync" or "async", got ${String(value)}.`);
 }
 
 function collectOption(value: string, previous: string[]): string[] {

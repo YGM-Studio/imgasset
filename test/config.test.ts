@@ -51,6 +51,15 @@ describe("config helpers", () => {
     expect(() => validatePlannerProfile({ provider: "openai", baseURL: "http://example.com/v1" })).toThrow("baseURL must use https");
   });
 
+  it("validates async image profile settings", () => {
+    expect(validateProfile({ transport: "async", taskTimeoutSeconds: 1920 })).toEqual({
+      transport: "async",
+      taskTimeoutSeconds: 1920
+    });
+    expect(() => validateProfile({ transport: "auto" as "async" })).toThrow();
+    expect(() => validateProfile({ taskTimeoutSeconds: 0 })).toThrow();
+  });
+
   it("parses old config and secret files without planner fields", async () => {
     tempDir = await mkdtemp(resolve(tmpdir(), "imgasset-config-"));
     const configPath = resolve(tempDir, "config.json");

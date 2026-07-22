@@ -11,8 +11,10 @@ const profileSchema = z.object({
   size: z.string().min(1).optional(),
   quality: z.string().min(1).optional(),
   outputFormat: z.string().min(1).optional(),
+  transport: z.enum(["sync", "async"]).optional(),
   proxy: z.string().min(1).optional(),
   timeoutSeconds: z.number().int().positive().optional(),
+  taskTimeoutSeconds: z.number().int().positive().optional(),
   retries: z.number().int().min(0).optional()
 });
 

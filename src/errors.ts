@@ -11,12 +11,14 @@ export class CliError extends Error {
 export class ImageApiError extends CliError {
   readonly status?: number;
   readonly retryAfter?: number;
+  readonly retryable?: boolean;
 
-  constructor(message: string, options: { status?: number; retryAfter?: number } = {}) {
+  constructor(message: string, options: { status?: number; retryAfter?: number; retryable?: boolean } = {}) {
     super(message);
     this.name = "ImageApiError";
     this.status = options.status;
     this.retryAfter = options.retryAfter;
+    this.retryable = options.retryable;
   }
 }
 

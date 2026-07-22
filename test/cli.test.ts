@@ -45,6 +45,10 @@ describe("CLI", () => {
           "https://api.example.com/v1",
           "--model",
           "gpt-image-2",
+          "--transport",
+          "async",
+          "--task-timeout-seconds",
+          "1920",
           "--default"
         ],
         { env, stdout: stdout.stream, stderr: stderr.stream }
@@ -54,6 +58,8 @@ describe("CLI", () => {
     const config = JSON.parse(await readFile(resolve(tempDir, "config/config.json"), "utf8"));
     expect(config.defaultProfile).toBe("default");
     expect(config.profiles.default.model).toBe("gpt-image-2");
+    expect(config.profiles.default.transport).toBe("async");
+    expect(config.profiles.default.taskTimeoutSeconds).toBe(1920);
   });
 
   it("renders a prompt template into a JSONL file", async () => {
@@ -217,5 +223,50 @@ describe("CLI", () => {
       })
     ).resolves.toBe(1);
     expect(stderr.text()).toContain("No planner selected");
+  });
+
+  it("can override a synchronous profile with async transport", async () => {
+    tempDir = await mkdtemp(resolve(tmpdir(), "imgasset-cli-async-"));
+    const stdout = capture();
+    const stderr = capture();
+    const env = { IMGASSET_CONFIG_HOME: resolve(tempDir, "config") };
+    await writeFile(resolve(tempDir, "prompts.jsonl"), '{"out":"hero.png","prompt":"Hero"}\n');
+
+    await runCli(["config", "init"], { env, stdout: stdout.stream, stderr: stderr.stream });
+    await runCli(
+      ["profile", "set", "default", "--base-url", "https://api.example.com/v1", "--model", "gpt-image-2", "--default"],
+      { env, stdout: stdout.stream, stderr: stderr.stream }
+    );
+    await runCli(["secret", "set", "default", "--key", "secret"], { env, stdout: stdout.stream, stderr: stderr.stream });
+
+    const requests: string[] = [];
+    const fetchImpl = (async (input) => {
+      const url = String(input);
+      requests.push(url);
+      if (url.endsWith("/images/generations/async")) {
+        const now = Math.floor(Date.now() / 1000);
+        return new Response(
+          JSON.stringify({ task_id: "imgtask_cli", status: "processing", created_at: now - 60, expires_at: now + 86400 }),
+          { status: 202, headers: { "retry-after": "0" } }
+        );
+      }
+      return new Response(
+        JSON.stringify({ status: "completed", result: { data: [{ b64_json: Buffer.from("cli-async-image").toString("base64") }] } }),
+        { status: 200 }
+      );
+    }) as typeof fetch;
+
+    await expect(
+      runCli(["generate", "prompts.jsonl", "--raw-dir", "raw", "--transport", "async"], {
+        env,
+        cwd: tempDir,
+        stdout: stdout.stream,
+        stderr: stderr.stream,
+        fetchImpl
+      })
+    ).resolves.toBe(0);
+
+    expect(requests[0]).toBe("https://api.example.com/v1/images/generations/async");
+    await expect(readFile(resolve(tempDir, "raw/hero.png"), "utf8")).resolves.toBe("cli-async-image");
   });
 });

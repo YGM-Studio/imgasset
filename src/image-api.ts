@@ -1,7 +1,9 @@
-import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
-import { basename, dirname, extname, resolve } from "node:path";
+import { mkdir, stat, writeFile } from "node:fs/promises";
+import { dirname } from "node:path";
 import { ProxyAgent } from "undici";
 import { CliError, ImageApiError } from "./errors.js";
+import { hasReferenceInputs, imageEditForm, imageGenerationPayload } from "./image-request.js";
+import { discardImageTaskForOutput, generateImageWithTask } from "./image-task-api.js";
 import { writeLine } from "./io.js";
 import { USER_AGENT } from "./package-info.js";
 import { safeResolveInside } from "./paths.js";
@@ -28,6 +30,9 @@ export async function generateImages({
     const outputPath = safeResolveInside(options.rawDir, job.out);
     if (await exists(outputPath)) {
       if (options.skipExisting) {
+        if (options.transport === "async") {
+          await discardImageTaskForOutput(options.rawDir, job.out);
+        }
         writeLine(runtime.stderr, `[${index + 1}/${jobs.length}] skipping existing ${outputPath}`);
         results.push({ out: job.out, rawPath: outputPath, status: "skipped", durationMs: 0 });
         continue;
@@ -39,10 +44,14 @@ export async function generateImages({
 
     writeLine(runtime.stderr, `[${index + 1}/${jobs.length}] generating ${outputPath}`);
     const started = Date.now();
-    const response = await requestWithRetries(job, options, runtime);
-    const image = firstImageBytes(response);
-    await mkdir(dirname(outputPath), { recursive: true });
-    await writeFile(outputPath, image);
+    if (options.transport === "async") {
+      await generateImageWithTask({ job, options, runtime, outputPath });
+    } else {
+      const response = await requestWithRetries(job, options, runtime);
+      const image = firstImageBytes(response);
+      await mkdir(dirname(outputPath), { recursive: true });
+      await writeFile(outputPath, image);
+    }
     const durationMs = Date.now() - started;
     writeLine(runtime.stderr, `[${index + 1}/${jobs.length}] wrote ${outputPath} in ${(durationMs / 1000).toFixed(1)}s`);
     results.push({ out: job.out, rawPath: outputPath, status: "generated", durationMs });
@@ -80,14 +89,7 @@ async function requestImageGeneration(job: PromptJob, options: ResolvedGeneratio
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), options.timeoutSeconds * 1000);
   const endpoint = `${options.baseURL.replace(/\/+$/, "")}/images/generations`;
-  const payload = {
-    model: job.model || options.model,
-    prompt: job.prompt,
-    size: job.size || options.size,
-    quality: job.quality || options.quality,
-    n: job.n || 1,
-    output_format: job.outputFormat || options.outputFormat
-  };
+  const payload = imageGenerationPayload(job, options);
 
   const init: {
     method: string;
@@ -141,20 +143,7 @@ async function requestImageEdit(job: PromptJob, options: ResolvedGenerationOptio
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), options.timeoutSeconds * 1000);
   const endpoint = `${options.baseURL.replace(/\/+$/, "")}/images/edits`;
-  const form = new FormData();
-  form.set("model", job.model || options.model);
-  form.set("prompt", job.prompt);
-  form.set("size", job.size || options.size);
-  form.set("quality", job.quality || options.quality);
-  form.set("n", String(job.n || 1));
-  form.set("output_format", job.outputFormat || options.outputFormat);
-
-  for (const image of job.images || []) {
-    form.append("image", await fileBlob(resolve(runtime.cwd, image)), basename(image));
-  }
-  if (job.mask) {
-    form.set("mask", await fileBlob(resolve(runtime.cwd, job.mask)), basename(job.mask));
-  }
+  const form = await imageEditForm(job, options, runtime);
 
   const init: {
     method: string;
@@ -246,29 +235,6 @@ function retryDelaySeconds(error: unknown, attempt: number): number {
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolveSleep) => setTimeout(resolveSleep, ms));
-}
-
-function hasReferenceInputs(job: PromptJob): boolean {
-  return Boolean((job.images && job.images.length > 0) || job.mask);
-}
-
-async function fileBlob(path: string): Promise<Blob> {
-  return new Blob([await readFile(path)], { type: mimeType(path) });
-}
-
-function mimeType(path: string): string {
-  switch (extname(path).toLowerCase()) {
-    case ".jpg":
-    case ".jpeg":
-      return "image/jpeg";
-    case ".webp":
-      return "image/webp";
-    case ".gif":
-      return "image/gif";
-    case ".png":
-    default:
-      return "image/png";
-  }
 }
 
 async function exists(path: string): Promise<boolean> {

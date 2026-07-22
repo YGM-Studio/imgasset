@@ -104,6 +104,9 @@ public/assets/<task>/01-context.jpg
 - OpenAI-compatible `/images/generations` requests with `b64_json` response handling.
 - Reference-image generation through `/images/edits` when prompt jobs include `images` or `mask`.
 - Multipart binary upload for local reference images.
+- Explicit asynchronous generation and edit transport through compatible image task APIs.
+- Adaptive async polling, object-storage result download, and atomic output writes.
+- Persistent async task checkpoints that resume interrupted runs without duplicate submission.
 - Retry handling for transient API failures.
 - Path escape protection for prompt output paths.
 - Generation resume support through `--skip-existing`.

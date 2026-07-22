@@ -4,10 +4,14 @@ export interface Profile {
   size?: string;
   quality?: string;
   outputFormat?: string;
+  transport?: ImageTransport;
   proxy?: string;
   timeoutSeconds?: number;
+  taskTimeoutSeconds?: number;
   retries?: number;
 }
+
+export type ImageTransport = "sync" | "async";
 
 export type PlannerProvider = "openai" | "deepseek";
 
@@ -66,8 +70,10 @@ export interface ResolvedGenerationOptions {
   size: string;
   quality: string;
   outputFormat: string;
+  transport: ImageTransport;
   proxy?: string;
   timeoutSeconds: number;
+  taskTimeoutSeconds: number;
   retries: number;
   apiKey: string;
   rawDir: string;
@@ -88,7 +94,9 @@ export const DEFAULT_PROFILE: Required<Omit<Profile, "proxy">> = {
   size: "1536x1024",
   quality: "medium",
   outputFormat: "png",
+  transport: "sync",
   timeoutSeconds: 360,
+  taskTimeoutSeconds: 1920,
   retries: 2
 };
 
