@@ -36,7 +36,7 @@
     "prepack": "pnpm run build"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=20.18.1"
   },
   "keywords": [
     "openai",
@@ -51,7 +51,7 @@
   "dependencies": {
     "@yigemo/tinify-cli": "^0.1.0",
     "commander": "^14.0.2",
-    "undici": "^7.16.0",
+    "undici": "^7.28.0",
     "zod": "^4.1.13"
   },
   "devDependencies": {
