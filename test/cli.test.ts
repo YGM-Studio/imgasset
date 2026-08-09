@@ -28,6 +28,71 @@ function capture(): { stream: Writable; text: () => string } {
 }
 
 describe("CLI", () => {
+  it("reports persisted async task failures as JSON", async () => {
+    tempDir = await mkdtemp(resolve(tmpdir(), "imgasset-cli-task-status-"));
+    const stdout = capture();
+    const stderr = capture();
+    await writeFile(
+      resolve(tempDir, ".imgasset-tasks.json"),
+      JSON.stringify({
+        version: 2,
+        tasks: [
+          {
+            out: "hero.png",
+            taskId: "imgtask_failed",
+            requestHash: "sha256:request",
+            createdAt: 100,
+            expiresAt: 200,
+            status: "failed",
+            httpStatus: 400,
+            error: "prompt rejected",
+            finishedAt: 150
+          }
+        ]
+      })
+    );
+
+    await expect(
+      runCli(["task", "status", "--raw-dir", "raw", "--json"], {
+        cwd: tempDir,
+        stdout: stdout.stream,
+        stderr: stderr.stream
+      })
+    ).resolves.toBe(0);
+
+    expect(JSON.parse(stdout.text())).toMatchObject({
+      checkpointPath: resolve(tempDir, ".imgasset-tasks.json"),
+      tasks: [{ taskId: "imgtask_failed", status: "failed", httpStatus: 400, error: "prompt rejected" }]
+    });
+    expect(stderr.text()).toBe("");
+  });
+
+  it("reads version 1 async task checkpoints as processing", async () => {
+    tempDir = await mkdtemp(resolve(tmpdir(), "imgasset-cli-task-status-v1-"));
+    const stdout = capture();
+    await writeFile(
+      resolve(tempDir, ".imgasset-tasks.json"),
+      JSON.stringify({
+        version: 1,
+        tasks: [
+          {
+            out: "legacy.png",
+            taskId: "imgtask_legacy",
+            requestHash: "sha256:legacy",
+            createdAt: 100,
+            expiresAt: 200
+          }
+        ]
+      })
+    );
+
+    await expect(
+      runCli(["task", "status", "--raw-dir", "raw", "--json"], { cwd: tempDir, stdout: stdout.stream })
+    ).resolves.toBe(0);
+
+    expect(JSON.parse(stdout.text()).tasks).toMatchObject([{ taskId: "imgtask_legacy", status: "processing" }]);
+  });
+
   it("can initialize config and save a profile", async () => {
     tempDir = await mkdtemp(resolve(tmpdir(), "imgasset-cli-"));
     const stdout = capture();

@@ -9,6 +9,7 @@ import {
   asyncImageRequestHash,
   findActiveImageTask,
   imageTaskCheckpointPath,
+  markImageTaskFailed,
   removeImageTask,
   removeImageTasksForOutput,
   saveImageTask
@@ -82,6 +83,17 @@ export async function generateImageWithTask({
     }
 
     const error = taskFailure(checkpoint.taskId, terminal);
+    try {
+      await markImageTaskFailed(statePath, job.out, checkpoint.taskId, {
+        httpStatus: terminal.httpStatus,
+        error: taskErrorMessage(terminal.error)
+      });
+    } catch (stateError) {
+      throw new ImageApiError(
+        `${error.message} The terminal failure could not be saved to the checkpoint: ${errorMessage(stateError)}`,
+        { status: error.status, retryable: false }
+      );
+    }
     if (terminalRetries >= options.retries || !isRetryable(error)) {
       throw error;
     }
@@ -165,7 +177,7 @@ async function submitImageTask(
   const createdAt = integerValue(value.created_at) ?? now;
   const expiresAt = integerValue(value.expires_at) ?? createdAt + 24 * 60 * 60;
   return {
-    checkpoint: { out: job.out, taskId, requestHash, createdAt, expiresAt },
+    checkpoint: { out: job.out, taskId, requestHash, createdAt, expiresAt, status: "processing" },
     retryAfter: responseRetryAfter(response, text)
   };
 }

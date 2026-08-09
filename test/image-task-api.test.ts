@@ -403,6 +403,52 @@ describe("async image tasks", () => {
         runtime: runtime(fetchImpl)
       })
     ).rejects.toThrow("Async image task imgtask_failed failed (HTTP 400): prompt rejected");
+
+    expect(JSON.parse(await readFile(resolve(tempDir, ".imgasset-tasks.json"), "utf8"))).toMatchObject({
+      version: 2,
+      tasks: [
+        {
+          taskId: "imgtask_failed",
+          status: "failed",
+          httpStatus: 400,
+          error: "prompt rejected",
+          finishedAt: expect.any(Number)
+        }
+      ]
+    });
+  });
+
+  it("submits a new task instead of resuming a terminal failure", async () => {
+    tempDir = await mkdtemp(resolve(tmpdir(), "imgasset-async-failed-retry-"));
+    let submissions = 0;
+    const fetchImpl = (async (input) => {
+      const url = String(input);
+      if (url.endsWith("/images/generations/async")) {
+        submissions += 1;
+        return accepted(`imgtask_attempt_${submissions}`);
+      }
+      if (url.endsWith("/images/tasks/imgtask_attempt_1")) {
+        return new Response(JSON.stringify({ status: "failed", http_status: 400, error: { message: "prompt rejected" } }), {
+          status: 200
+        });
+      }
+      if (url.endsWith("/images/tasks/imgtask_attempt_2")) {
+        return new Response(
+          JSON.stringify({ status: "completed", result: { data: [{ b64_json: Buffer.from("second-attempt").toString("base64") }] } }),
+          { status: 200 }
+        );
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    }) as typeof fetch;
+    const generation = options();
+    const jobs = [{ out: "hero.png", prompt: "Hero" }];
+
+    await expect(generateImages({ jobs, options: generation, runtime: runtime(fetchImpl) })).rejects.toThrow("prompt rejected");
+    await generateImages({ jobs, options: generation, runtime: runtime(fetchImpl) });
+
+    expect(submissions).toBe(2);
+    await expect(readFile(resolve(generation.rawDir, "hero.png"), "utf8")).resolves.toBe("second-attempt");
+    await expect(access(resolve(tempDir, ".imgasset-tasks.json"))).rejects.toThrow();
   });
 
   it("submits a new task after an explicitly retryable terminal failure", async () => {

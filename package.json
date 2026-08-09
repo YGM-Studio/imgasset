@@ -51,7 +51,7 @@
   "dependencies": {
     "@yigemo/tinify-cli": "^0.1.0",
     "commander": "^14.0.2",
-    "undici": "^7.28.0",
+    "undici": "^7.29.0",
     "zod": "^4.1.13"
   },
   "devDependencies": {

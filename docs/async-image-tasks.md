@@ -96,19 +96,23 @@ Each record contains only:
   "taskId": "imgtask_0123456789abcdef",
   "requestHash": "sha256:...",
   "createdAt": 1784092800,
-  "expiresAt": 1784179200
+  "expiresAt": 1784179200,
+  "status": "processing"
 }
 ```
+
+The current checkpoint schema is version 2. Version 1 checkpoints are read as `processing` and migrated on the next write. A terminal failure is retained with `status: "failed"`, `httpStatus`, `error`, and `finishedAt` so another process can distinguish it from interrupted work.
 
 API keys and signed result URLs must never be written to the checkpoint.
 
 The request hash covers the effective endpoint kind, profile/base URL, model, prompt, generation options, and hashes of reference image/mask bytes. On startup:
 
-- an unexpired checkpoint with a matching output and request hash is resumed without another POST;
+- an unexpired `processing` checkpoint with a matching output and request hash is resumed without another POST;
+- a `failed` checkpoint is never resumed; rerunning the job replaces it with a newly submitted task;
 - a matching checkpoint that has definitely expired can be replaced by a new submission;
 - a non-expired task that returns `404` fails with an actionable error because it may indicate a changed API key or server state;
 - a record with a different request hash is replaced only when a new task is deliberately submitted for the changed job;
-- a record is removed only after the final image has been written atomically.
+- a processing record is removed only after the final image has been written atomically; a terminal failure remains available for diagnosis until the next submission replaces it.
 
 `--force` controls existing output files; it does not force resubmission of an identical active task.
 
@@ -122,6 +126,8 @@ Retries differ by phase:
 - **terminal failed task:** a new task may be submitted only when its `http_status` is retryable and the configured retry count has not been exhausted.
 
 An async timeout leaves the checkpoint intact so the next invocation can continue polling. A definite completed/failed state is surfaced with its task ID for diagnosis.
+
+Use `imgasset task status --raw-dir <dir> --json` to inspect these records without making a network request. This is intended for scripts and agents recovering after an interrupted command.
 
 ## Result Download And Security
 

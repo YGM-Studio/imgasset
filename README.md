@@ -207,6 +207,14 @@ The first status query occurs 60 seconds after submission. Polling then uses 30-
 
 Accepted task IDs are stored in `.imgasset-tasks.json` next to the raw output directory. If the CLI or network is interrupted, rerunning the same job resumes the task instead of submitting another paid generation. The checkpoint contains no API keys or signed image URLs and is removed after the image is downloaded and atomically written.
 
+Inspect persisted task states without submitting or polling a task:
+
+```bash
+imgasset task status --raw-dir temp/imgasset/article/raw --json
+```
+
+Terminal failures are persisted with their HTTP status and error message. They are excluded from resume candidates, so rerunning the same job submits a new task instead of repeatedly polling a task that has already failed.
+
 See [Asynchronous Image Tasks](docs/async-image-tasks.md) for the complete protocol, retry, recovery, and security design.
 
 ## Prompt Templates

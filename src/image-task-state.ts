@@ -12,10 +12,14 @@ export interface AsyncImageTaskCheckpoint {
   requestHash: string;
   createdAt: number;
   expiresAt: number;
+  status: "processing" | "failed";
+  httpStatus?: number;
+  error?: string;
+  finishedAt?: number;
 }
 
 interface AsyncImageTaskState {
-  version: 1;
+  version: 2;
   tasks: AsyncImageTaskCheckpoint[];
 }
 
@@ -66,10 +70,14 @@ export async function findActiveImageTask(
 ): Promise<AsyncImageTaskCheckpoint | null> {
   const state = await readState(path);
   const task = state.tasks.find((item) => item.out === out);
-  if (!task || task.requestHash !== requestHash || task.expiresAt <= nowSeconds) {
+  if (!task || task.status !== "processing" || task.requestHash !== requestHash || task.expiresAt <= nowSeconds) {
     return null;
   }
   return task;
+}
+
+export async function readImageTaskCheckpoints(path: string): Promise<AsyncImageTaskCheckpoint[]> {
+  return (await readState(path)).tasks;
 }
 
 export async function saveImageTask(path: string, task: AsyncImageTaskCheckpoint): Promise<void> {
@@ -77,7 +85,34 @@ export async function saveImageTask(path: string, task: AsyncImageTaskCheckpoint
   const tasks = state.tasks.filter((item) => item.out !== task.out);
   tasks.push(task);
   tasks.sort((left, right) => left.out.localeCompare(right.out));
-  await writeState(path, { version: 1, tasks });
+  await writeState(path, { version: 2, tasks });
+}
+
+export async function markImageTaskFailed(
+  path: string,
+  out: string,
+  taskId: string,
+  failure: { httpStatus?: number; error: string; finishedAt?: number }
+): Promise<void> {
+  const state = await readState(path);
+  let found = false;
+  const tasks = state.tasks.map((task) => {
+    if (task.out !== out || task.taskId !== taskId) {
+      return task;
+    }
+    found = true;
+    return {
+      ...task,
+      status: "failed" as const,
+      httpStatus: failure.httpStatus,
+      error: failure.error,
+      finishedAt: failure.finishedAt ?? Math.floor(Date.now() / 1000)
+    };
+  });
+  if (!found) {
+    throw new CliError(`Async image task checkpoint ${taskId} for ${out} was not found.`);
+  }
+  await writeState(path, { version: 2, tasks });
 }
 
 export async function removeImageTask(path: string, out: string, taskId: string): Promise<void> {
@@ -90,7 +125,7 @@ export async function removeImageTask(path: string, out: string, taskId: string)
     await rm(path, { force: true });
     return;
   }
-  await writeState(path, { version: 1, tasks });
+  await writeState(path, { version: 2, tasks });
 }
 
 export async function removeImageTasksForOutput(path: string, out: string): Promise<void> {
@@ -103,7 +138,7 @@ export async function removeImageTasksForOutput(path: string, out: string): Prom
     await rm(path, { force: true });
     return;
   }
-  await writeState(path, { version: 1, tasks });
+  await writeState(path, { version: 2, tasks });
 }
 
 async function readState(path: string): Promise<AsyncImageTaskState> {
@@ -112,7 +147,7 @@ async function readState(path: string): Promise<AsyncImageTaskState> {
     text = await readFile(path, "utf8");
   } catch (error) {
     if (isNodeError(error) && error.code === "ENOENT") {
-      return { version: 1, tasks: [] };
+      return { version: 2, tasks: [] };
     }
     throw error;
   }
@@ -123,10 +158,11 @@ async function readState(path: string): Promise<AsyncImageTaskState> {
   } catch {
     throw new CliError(`Invalid async image task checkpoint at ${path}.`);
   }
-  if (!isState(value)) {
+  const state = parseState(value);
+  if (!state) {
     throw new CliError(`Invalid async image task checkpoint at ${path}.`);
   }
-  return value;
+  return state;
 }
 
 async function writeState(path: string, state: AsyncImageTaskState): Promise<void> {
@@ -144,15 +180,45 @@ function temporaryPath(path: string): string {
   return `${path}.${process.pid}.${randomUUID()}.tmp`;
 }
 
-function isState(value: unknown): value is AsyncImageTaskState {
+function parseState(value: unknown): AsyncImageTaskState | null {
   if (!value || typeof value !== "object") {
-    return false;
+    return null;
   }
   const state = value as { version?: unknown; tasks?: unknown };
-  return state.version === 1 && Array.isArray(state.tasks) && state.tasks.every(isTask);
+  if (!Array.isArray(state.tasks)) {
+    return null;
+  }
+  if (state.version === 1 && state.tasks.every(isLegacyTask)) {
+    return {
+      version: 2,
+      tasks: state.tasks.map((task) => ({ ...task, status: "processing" }))
+    };
+  }
+  if (state.version === 2 && state.tasks.every(isTask)) {
+    return state as AsyncImageTaskState;
+  }
+  return null;
 }
 
 function isTask(value: unknown): value is AsyncImageTaskCheckpoint {
+  if (!isLegacyTask(value)) {
+    return false;
+  }
+  const task = value as Record<string, unknown>;
+  if (task.status === "processing") {
+    return true;
+  }
+  return (
+    task.status === "failed" &&
+    typeof task.error === "string" &&
+    task.error.length > 0 &&
+    typeof task.finishedAt === "number" &&
+    Number.isFinite(task.finishedAt) &&
+    (task.httpStatus === undefined || (typeof task.httpStatus === "number" && Number.isFinite(task.httpStatus)))
+  );
+}
+
+function isLegacyTask(value: unknown): value is Omit<AsyncImageTaskCheckpoint, "status"> {
   if (!value || typeof value !== "object") {
     return false;
   }

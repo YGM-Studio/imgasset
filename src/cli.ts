@@ -21,6 +21,7 @@ import {
 import { compressImages, verifyTinify } from "./compress.js";
 import { CliError, formatError } from "./errors.js";
 import { generateImages } from "./image-api.js";
+import { imageTaskCheckpointPath, readImageTaskCheckpoints } from "./image-task-state.js";
 import { createRuntime, writeLine } from "./io.js";
 import { readPromptJobs } from "./jsonl.js";
 import { PACKAGE_VERSION } from "./package-info.js";
@@ -258,6 +259,14 @@ function createProgram(runtime: Runtime): Command {
     .option("--skip-existing", "skip existing raw outputs")
     .option("--force", "overwrite existing raw outputs")
     .action(async (prompts, options) => generateCommand(prompts, options, runtime));
+
+  const task = program.command("task").description("Inspect resumable asynchronous image tasks.");
+  task
+    .command("status")
+    .description("Show persisted asynchronous image task states.")
+    .requiredOption("--raw-dir <dir>", "raw output directory used by generate or run")
+    .option("--json", "print machine-readable JSON")
+    .action(async (options) => taskStatusCommand(options, runtime));
 
   program
     .command("compress <input>")
@@ -724,6 +733,29 @@ async function generateCommand(prompts: string, options: Record<string, unknown>
   const generation = await resolveGeneration(prompts, options, project, runtime);
   const results = await generateImages({ jobs, options: generation, runtime });
   summarizeGeneration(results, runtime);
+}
+
+async function taskStatusCommand(options: Record<string, unknown>, runtime: Runtime): Promise<void> {
+  const rawDir = resolve(runtime.cwd, String(options.rawDir));
+  const checkpointPath = imageTaskCheckpointPath(rawDir);
+  const tasks = await readImageTaskCheckpoints(checkpointPath);
+  if (options.json) {
+    writeLine(runtime.stdout, JSON.stringify({ checkpointPath, tasks }, null, 2));
+    return;
+  }
+  if (tasks.length === 0) {
+    writeLine(runtime.stdout, `No asynchronous image task states at ${checkpointPath}.`);
+    return;
+  }
+  writeLine(runtime.stdout, `Async image task states at ${checkpointPath}:`);
+  for (const task of tasks) {
+    writeLine(runtime.stdout, `- [${task.status}] ${task.out} (${task.taskId})`);
+    if (task.status === "failed") {
+      writeLine(runtime.stdout, `  HTTP: ${task.httpStatus ?? "unknown"}`);
+      writeLine(runtime.stdout, `  Error: ${task.error}`);
+      writeLine(runtime.stdout, `  Finished: ${task.finishedAt}`);
+    }
+  }
 }
 
 async function compressCommand(input: string, options: Record<string, unknown>, runtime: Runtime): Promise<void> {
