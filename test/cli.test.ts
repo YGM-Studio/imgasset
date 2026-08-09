@@ -123,6 +123,99 @@ describe("CLI", () => {
     expect(stdout.text()).toContain("secret=yes");
   });
 
+  it("uploads and publishes a showcase with idempotent metadata", async () => {
+    tempDir = await mkdtemp(resolve(tmpdir(), "imgasset-cli-showcase-"));
+    const stdout = capture();
+    const stderr = capture();
+    const env = { IMGASSET_CONFIG_HOME: resolve(tempDir, "config") };
+    await writeFile(resolve(tempDir, "inspiration.png"), Buffer.from("png-image"));
+
+    await runCli(["config", "init"], { env, stdout: stdout.stream, stderr: stderr.stream });
+    await runCli(
+      ["showcase", "profile", "set", "production", "--base-url", "https://apis.example.com", "--default"],
+      { env, stdout: stdout.stream, stderr: stderr.stream }
+    );
+    await runCli(["showcase", "secret", "set", "production", "--token", "showcase-secret"], {
+      env,
+      stdout: stdout.stream,
+      stderr: stderr.stream
+    });
+
+    let requestUrl = "";
+    let requestInit: RequestInit | undefined;
+    const fetchImpl = (async (input, init) => {
+      requestUrl = String(input);
+      requestInit = init;
+      return new Response(
+        JSON.stringify({
+          code: 0,
+          data: {
+            created: true,
+            item: {
+              code: "show_123",
+              title: "持剑冲刺",
+              imageUrl: "https://cos-aiart.lihuanyu.com/showcase/inspiration.png",
+              status: "published"
+            }
+          }
+        }),
+        { status: 201, headers: { "content-type": "application/json" } }
+      );
+    }) as typeof fetch;
+
+    await expect(
+      runCli(
+        [
+          "showcase",
+          "publish",
+          "inspiration.png",
+          "--title",
+          "持剑冲刺",
+          "--alt-text",
+          "女性持剑迎面高速冲刺",
+          "--slot",
+          "wechat.home.inspiration",
+          "--order",
+          "5",
+          "--tag",
+          "真人",
+          "--tag",
+          "动作",
+          "--model-code",
+          "gpt-image-2",
+          "--aspect-ratio",
+          "9:16",
+          "--quality",
+          "high",
+          "--image-width",
+          "1008",
+          "--image-height",
+          "1792"
+        ],
+        { env, cwd: tempDir, stdout: stdout.stream, stderr: stderr.stream, fetchImpl }
+      )
+    ).resolves.toBe(0);
+
+    expect(requestUrl).toBe("https://apis.example.com/integrations/imgasset/showcases");
+    expect((requestInit?.headers as Record<string, string>).authorization).toBe("Bearer showcase-secret");
+    expect((requestInit?.headers as Record<string, string>)["content-type"]).toBeUndefined();
+    const form = requestInit?.body as FormData;
+    expect(form.get("file")).toBeInstanceOf(Blob);
+    const metadata = JSON.parse(String(form.get("metadata")));
+    expect(metadata).toMatchObject({
+      title: "持剑冲刺",
+      contentType: "decorative",
+      imageWidth: 1008,
+      imageHeight: 1792,
+      tags: ["真人", "动作"],
+      placements: [{ slot: "wechat.home.inspiration", order: 5 }],
+      generationMeta: { modelCode: "gpt-image-2", aspectRatio: "9:16", quality: "high" },
+      publish: true
+    });
+    expect(metadata.sourceReference).toMatch(/^imgasset:sha256:[a-f0-9]{64}$/);
+    expect(stdout.text()).toContain("Created showcase show_123 (published)");
+  });
+
   it("falls back to local template suggestions when no planner is configured", async () => {
     tempDir = await mkdtemp(resolve(tmpdir(), "imgasset-cli-"));
     const stdout = capture();

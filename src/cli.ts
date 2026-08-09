@@ -1,5 +1,5 @@
 import { access, appendFile, mkdir, readFile } from "node:fs/promises";
-import { dirname, resolve } from "node:path";
+import { basename, dirname, resolve } from "node:path";
 import { Command, CommanderError } from "commander";
 import {
   configPath,
@@ -9,9 +9,11 @@ import {
   readSecretConfig,
   resolveApiKey,
   resolvePlannerApiKey,
+  resolveShowcaseToken,
   secretsPath,
   validatePlannerProfile,
   validateProfile,
+  validateShowcaseProfile,
   writeAppConfig,
   writeSecretConfig,
   maskSecret
@@ -26,9 +28,21 @@ import { taskNameFromPromptPath } from "./paths.js";
 import { composePromptWithPlanner, resolvePlannerProfile, suggestTemplatesWithPlanner } from "./planner-api.js";
 import { printStoredPlannerSecret, printStoredSecret, readSecretValue } from "./secret-input.js";
 import { suggestLocalTemplates } from "./suggest.js";
+import { publishShowcase } from "./showcase-api.js";
 import { getPromptTemplate, listPromptTemplates, renderPromptTemplate } from "./templates.js";
 import { DEFAULT_PLANNER_PROFILES, DEFAULT_PROFILE } from "./types.js";
-import type { PlannerProfile, PlannerProvider, Profile, ProjectConfig, PromptJob, ResolvedGenerationOptions } from "./types.js";
+import type {
+  PlannerProfile,
+  PlannerProvider,
+  Profile,
+  ProjectConfig,
+  PromptJob,
+  ResolvedGenerationOptions,
+  ShowcaseActionType,
+  ShowcaseContentType,
+  ShowcasePublishMetadata,
+  ShowcaseSlot
+} from "./types.js";
 import type { Runtime, RuntimeOverrides } from "./io.js";
 import type { ComposeResult, SuggestResult, TemplateRecommendation } from "./suggest.js";
 import type { ResolvedPlannerOptions } from "./planner-api.js";
@@ -119,6 +133,58 @@ function createProgram(runtime: Runtime): Command {
     .command("unset <planner>")
     .description("Remove an API key for a planner.")
     .action(async (plannerName) => unsetPlannerSecret(plannerName, runtime));
+
+  const showcase = program.command("showcase").description("Upload and publish official showcase assets.");
+  const showcaseProfile = showcase.command("profile").description("Manage showcase API profiles.");
+  showcaseProfile
+    .command("set <name>")
+    .description("Create or update a showcase API profile.")
+    .option("--base-url <url>", "showcase API base URL")
+    .option("--timeout-seconds <seconds>", "upload timeout in seconds", parsePositiveInteger)
+    .option("--default", "make this the default showcase profile")
+    .action(async (name, options) => setShowcaseProfile(name, options, runtime));
+
+  showcaseProfile
+    .command("list")
+    .description("List showcase profiles without printing tokens.")
+    .action(async () => listShowcaseProfiles(runtime));
+
+  const showcaseSecret = showcase.command("secret").description("Manage showcase API tokens.");
+  showcaseSecret
+    .command("set <profile>")
+    .description("Store a showcase publishing token outside project repositories.")
+    .option("--token <token>", "token; prefer interactive prompt or stdin for shell history safety")
+    .action(async (profileName, options) => setShowcaseSecret(profileName, options.token, runtime));
+
+  showcaseSecret
+    .command("unset <profile>")
+    .description("Remove a showcase publishing token.")
+    .action(async (profileName) => unsetShowcaseSecret(profileName, runtime));
+
+  showcase
+    .command("publish <image>")
+    .description("Upload an image and create an official showcase asset.")
+    .requiredOption("--title <title>", "showcase title")
+    .requiredOption("--alt-text <text>", "accessible image description")
+    .requiredOption("--slot <slot>", "placement slot; repeat for multiple slots", collectOption, [])
+    .option("--profile <name>", "showcase profile name")
+    .option("--summary <text>", "short summary")
+    .option("--content-type <type>", "decorative, prompt_example, or template_example", "decorative")
+    .option("--order <number>", "placement order", parseInteger, 0)
+    .option("--object-position <position>", "CSS object position, for example 50% 42%")
+    .option("--public-prompt <prompt>", "public prompt for prompt examples")
+    .option("--action-type <type>", "none, paint, or template")
+    .option("--action-target <target>", "linked template or action target")
+    .option("--tag <tag>", "tag; repeat for multiple tags", collectOption, [])
+    .option("--model-code <code>", "generation model code")
+    .option("--model-label <label>", "generation model label")
+    .option("--aspect-ratio <ratio>", "generation aspect ratio")
+    .option("--quality <quality>", "generation quality")
+    .option("--image-width <pixels>", "image width", parsePositiveInteger)
+    .option("--image-height <pixels>", "image height", parsePositiveInteger)
+    .option("--draft", "create a draft without publishing")
+    .option("--json", "print machine-readable JSON")
+    .action(async (image, options) => publishShowcaseCommand(image, options, runtime));
 
   const secret = program.command("secret").description("Manage API secrets.");
   secret
@@ -237,9 +303,9 @@ async function initConfig(runtime: Runtime, force: boolean): Promise<void> {
   if (!force && (await pathExists(appPath))) {
     throw new CliError(`Config already exists at ${appPath}. Use --force to overwrite.`);
   }
-  await writeAppConfig(appPath, { profiles: {}, planners: {} });
+  await writeAppConfig(appPath, { profiles: {}, planners: {}, showcases: {} });
   if (!(await pathExists(secretPath))) {
-    await writeSecretConfig(secretPath, { profiles: {}, planners: {} });
+    await writeSecretConfig(secretPath, { profiles: {}, planners: {}, showcases: {} });
   }
   writeLine(runtime.stdout, `Config path: ${appPath}`);
   writeLine(runtime.stdout, `Secrets path: ${secretPath}`);
@@ -383,6 +449,129 @@ async function unsetPlannerSecret(plannerName: string, runtime: Runtime): Promis
   delete secrets.planners[plannerName];
   await writeSecretConfig(secretPath, secrets);
   writeLine(runtime.stdout, `Removed API key for planner "${plannerName}".`);
+}
+
+async function setShowcaseProfile(name: string, options: Record<string, unknown>, runtime: Runtime): Promise<void> {
+  const appPath = configPath(runtime.env);
+  const config = await readAppConfig(appPath);
+  const existing = config.showcases[name];
+  const baseURL = stringOption(options.baseUrl) || existing?.baseURL;
+  if (!baseURL) {
+    throw new CliError("Provide --base-url when creating a showcase profile.");
+  }
+  config.showcases[name] = validateShowcaseProfile({
+    baseURL,
+    timeoutSeconds: numberOption(options.timeoutSeconds) ?? existing?.timeoutSeconds
+  });
+  if (options.default || !config.defaultShowcase) {
+    config.defaultShowcase = name;
+  }
+  await writeAppConfig(appPath, config);
+  writeLine(runtime.stdout, `Saved showcase profile "${name}" at ${appPath}.`);
+}
+
+async function listShowcaseProfiles(runtime: Runtime): Promise<void> {
+  const appPath = configPath(runtime.env);
+  const secretPath = secretsPath(runtime.env);
+  const config = await readAppConfig(appPath);
+  const secrets = await readSecretConfig(secretPath);
+  const names = Object.keys(config.showcases).sort();
+  if (names.length === 0) {
+    writeLine(runtime.stdout, "No showcase profiles configured.");
+    return;
+  }
+  for (const name of names) {
+    const profile = config.showcases[name];
+    if (!profile) continue;
+    const defaultMark = config.defaultShowcase === name ? " (default)" : "";
+    const tokenStatus = resolveShowcaseToken({ showcaseName: name, secrets, env: runtime.env }) ? "yes" : "no";
+    writeLine(runtime.stdout, `${name}${defaultMark}: baseURL=${profile.baseURL}, token=${tokenStatus}`);
+  }
+}
+
+async function setShowcaseSecret(profileName: string, tokenOption: string | undefined, runtime: Runtime): Promise<void> {
+  const secretPath = secretsPath(runtime.env);
+  const token = tokenOption || (await readSecretValue(runtime, "Showcase token: "));
+  if (!token) {
+    throw new CliError("Provide a showcase token with --token, stdin, or the interactive prompt.");
+  }
+  const secrets = await readSecretConfig(secretPath);
+  secrets.showcases[profileName] = { token: token.trim() };
+  await writeSecretConfig(secretPath, secrets);
+  writeLine(runtime.stdout, `Stored showcase token for profile "${profileName}" at ${secretPath}.`);
+}
+
+async function unsetShowcaseSecret(profileName: string, runtime: Runtime): Promise<void> {
+  const secretPath = secretsPath(runtime.env);
+  const secrets = await readSecretConfig(secretPath);
+  delete secrets.showcases[profileName];
+  await writeSecretConfig(secretPath, secrets);
+  writeLine(runtime.stdout, `Removed showcase token for profile "${profileName}".`);
+}
+
+async function publishShowcaseCommand(image: string, options: Record<string, unknown>, runtime: Runtime): Promise<void> {
+  const config = await readAppConfig(configPath(runtime.env));
+  const secrets = await readSecretConfig(secretsPath(runtime.env));
+  const profileName = stringOption(options.profile) || config.defaultShowcase;
+  if (!profileName) {
+    throw new CliError("No showcase profile selected. Use --profile or set a default showcase profile.");
+  }
+  const profile = config.showcases[profileName];
+  if (!profile) {
+    throw new CliError(`Showcase profile not found: ${profileName}`);
+  }
+  const token = resolveShowcaseToken({ showcaseName: profileName, secrets, env: runtime.env });
+  if (!token) {
+    throw new CliError(`No token found for showcase profile "${profileName}". Run imgasset showcase secret set ${profileName}.`);
+  }
+
+  const imagePath = resolve(runtime.cwd, image);
+  await access(imagePath);
+  const slots = parseShowcaseSlots(options.slot);
+  const generationMeta = stripUndefined({
+    modelCode: stringOption(options.modelCode),
+    modelLabel: stringOption(options.modelLabel),
+    aspectRatio: stringOption(options.aspectRatio),
+    quality: stringOption(options.quality)
+  }) as Record<string, string>;
+  const objectPosition = stringOption(options.objectPosition);
+  const metadata: Omit<ShowcasePublishMetadata, "sourceReference"> = {
+    title: String(options.title),
+    altText: String(options.altText),
+    contentType: parseShowcaseContentType(options.contentType),
+    placements: slots.map((slot) => ({
+      slot,
+      order: numberOption(options.order) ?? 0,
+      ...(objectPosition ? { objectPosition } : {})
+    })),
+    publish: !options.draft,
+    ...stripUndefined({
+      summary: stringOption(options.summary),
+      publicPrompt: stringOption(options.publicPrompt),
+      actionType: parseShowcaseActionType(options.actionType),
+      actionTarget: stringOption(options.actionTarget),
+      generationMeta: Object.keys(generationMeta).length ? generationMeta : undefined,
+      tags: stringArrayOption(options.tag),
+      imageWidth: numberOption(options.imageWidth),
+      imageHeight: numberOption(options.imageHeight)
+    })
+  };
+  const result = await publishShowcase({
+    imagePath,
+    fileName: basename(imagePath),
+    metadata,
+    baseURL: profile.baseURL,
+    token,
+    timeoutSeconds: profile.timeoutSeconds || 120,
+    runtime
+  });
+
+  if (options.json) {
+    writeLine(runtime.stdout, JSON.stringify(result, null, 2));
+    return;
+  }
+  writeLine(runtime.stdout, `${result.created ? "Created" : "Reused"} showcase ${result.item.code} (${result.item.status}).`);
+  writeLine(runtime.stdout, result.item.imageUrl);
 }
 
 async function listTemplates(runtime: Runtime): Promise<void> {
@@ -707,6 +896,47 @@ function parseImageTransport(value: unknown): "sync" | "async" | undefined {
     return value;
   }
   throw new CliError(`Expected image transport "sync" or "async", got ${String(value)}.`);
+}
+
+const SHOWCASE_SLOTS: ShowcaseSlot[] = [
+  "web.home.hero",
+  "web.home.inspiration",
+  "wechat.home.hero",
+  "wechat.home.inspiration",
+  "alipay.home.hero",
+  "alipay.home.inspiration"
+];
+
+function parseShowcaseSlots(value: unknown): ShowcaseSlot[] {
+  const slots = stringArrayOption(value) || [];
+  if (slots.length === 0) {
+    throw new CliError("Provide at least one --slot.");
+  }
+  for (const slot of slots) {
+    if (!SHOWCASE_SLOTS.includes(slot as ShowcaseSlot)) {
+      throw new CliError(`Unsupported showcase slot: ${slot}`);
+    }
+  }
+  return slots as ShowcaseSlot[];
+}
+
+function parseShowcaseContentType(value: unknown): ShowcaseContentType {
+  if (value === "decorative" || value === "prompt_example" || value === "template_example") {
+    return value;
+  }
+  throw new CliError(`Unsupported showcase content type: ${String(value)}`);
+}
+
+function parseShowcaseActionType(value: unknown): ShowcaseActionType | undefined {
+  if (value === undefined) return undefined;
+  if (value === "none" || value === "paint" || value === "template") return value;
+  throw new CliError(`Unsupported showcase action type: ${String(value)}`);
+}
+
+function stringArrayOption(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const values = value.filter((item): item is string => typeof item === "string" && item.length > 0);
+  return values.length ? values : undefined;
 }
 
 function collectOption(value: string, previous: string[]): string[] {

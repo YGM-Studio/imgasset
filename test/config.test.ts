@@ -2,7 +2,17 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { maskSecret, readAppConfig, readSecretConfig, resolveApiKey, resolvePlannerApiKey, validatePlannerProfile, validateProfile } from "../src/config.js";
+import {
+  maskSecret,
+  readAppConfig,
+  readSecretConfig,
+  resolveApiKey,
+  resolvePlannerApiKey,
+  resolveShowcaseToken,
+  validatePlannerProfile,
+  validateProfile,
+  validateShowcaseProfile
+} from "../src/config.js";
 
 let tempDir: string | null = null;
 
@@ -22,7 +32,7 @@ describe("config helpers", () => {
   it("resolves API keys from env before stored secrets", () => {
     const key = resolveApiKey({
       profileName: "default",
-      secrets: { profiles: { default: { apiKey: "stored" } }, planners: {} },
+      secrets: { profiles: { default: { apiKey: "stored" } }, planners: {}, showcases: {} },
       env: { IMGASSET_API_KEY: "env" }
     });
     expect(key).toBe("env");
@@ -32,7 +42,7 @@ describe("config helpers", () => {
     const key = resolvePlannerApiKey({
       plannerName: "writer",
       provider: "deepseek",
-      secrets: { profiles: {}, planners: { writer: { apiKey: "stored" } } },
+      secrets: { profiles: {}, planners: { writer: { apiKey: "stored" } }, showcases: {} },
       env: { IMGASSET_API_KEY: "image", DEEPSEEK_API_KEY: "deepseek" }
     });
     expect(key).toBe("deepseek");
@@ -40,15 +50,26 @@ describe("config helpers", () => {
     const override = resolvePlannerApiKey({
       plannerName: "writer",
       provider: "deepseek",
-      secrets: { profiles: {}, planners: { writer: { apiKey: "stored" } } },
+      secrets: { profiles: {}, planners: { writer: { apiKey: "stored" } }, showcases: {} },
       env: { IMGASSET_PLANNER_API_KEY: "planner", DEEPSEEK_API_KEY: "deepseek" }
     });
     expect(override).toBe("planner");
   });
 
+  it("resolves showcase tokens from env before stored secrets", () => {
+    expect(
+      resolveShowcaseToken({
+        showcaseName: "production",
+        secrets: { profiles: {}, planners: {}, showcases: { production: { token: "stored" } } },
+        env: { IMGASSET_SHOWCASE_TOKEN: "env" }
+      })
+    ).toBe("env");
+  });
+
   it("requires https base URLs", () => {
     expect(() => validateProfile({ baseURL: "http://example.com/v1" })).toThrow("baseURL must use https");
     expect(() => validatePlannerProfile({ provider: "openai", baseURL: "http://example.com/v1" })).toThrow("baseURL must use https");
+    expect(() => validateShowcaseProfile({ baseURL: "http://example.com" })).toThrow("baseURL must use https");
   });
 
   it("validates async image profile settings", () => {
@@ -69,11 +90,13 @@ describe("config helpers", () => {
 
     await expect(readAppConfig(configPath)).resolves.toMatchObject({
       profiles: { default: { model: "gpt-image-2" } },
-      planners: {}
+      planners: {},
+      showcases: {}
     });
     await expect(readSecretConfig(secretsPath)).resolves.toEqual({
       profiles: { default: { apiKey: "stored" } },
-      planners: {}
+      planners: {},
+      showcases: {}
     });
   });
 });

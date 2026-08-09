@@ -110,6 +110,37 @@ Check local readiness:
 imgasset doctor
 ```
 
+## Official Showcase Publishing
+
+An authorized deployment can upload images directly to the official AI paint showcase. Configure a dedicated API endpoint and token separately from image-generation profiles:
+
+```bash
+imgasset showcase profile set production \
+  --base-url https://apis.lihuanyu.com \
+  --default
+imgasset showcase secret set production
+```
+
+Upload and publish an image:
+
+```bash
+imgasset showcase publish inspiration.png \
+  --title "持剑冲刺" \
+  --alt-text "玫瑰红礼服女性持西洋剑迎面高速冲刺" \
+  --slot wechat.home.inspiration \
+  --order 5 \
+  --content-type decorative \
+  --tag 真人 \
+  --tag 动作 \
+  --model-code gpt-image-2 \
+  --aspect-ratio 9:16 \
+  --quality high
+```
+
+Use `--draft` to upload without publishing, repeat `--slot` or `--tag` as needed, and use `--json` for machine-readable output. JPEG, PNG, and WebP files up to 10 MB are accepted.
+
+The CLI derives an idempotency reference from the image bytes and normalized asset metadata. Retrying the same command reuses the existing showcase instead of uploading a duplicate. Showcase tokens are read from the protected secrets file or `IMGASSET_SHOWCASE_TOKEN`; image-generation API keys are never used for this endpoint.
+
 ## Prompt Format
 
 Each JSONL line describes one output image:

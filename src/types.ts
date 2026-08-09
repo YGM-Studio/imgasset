@@ -24,16 +24,65 @@ export interface PlannerProfile {
   retries?: number;
 }
 
+export interface ShowcaseProfile {
+  baseURL: string;
+  timeoutSeconds?: number;
+}
+
 export interface AppConfig {
   defaultProfile?: string;
   profiles: Record<string, Profile>;
   defaultPlanner?: string;
   planners: Record<string, PlannerProfile>;
+  defaultShowcase?: string;
+  showcases: Record<string, ShowcaseProfile>;
 }
 
 export interface SecretConfig {
   profiles: Record<string, { apiKey: string }>;
   planners: Record<string, { apiKey: string }>;
+  showcases: Record<string, { token: string }>;
+}
+
+export type ShowcaseContentType = "decorative" | "prompt_example" | "template_example";
+export type ShowcaseActionType = "none" | "paint" | "template";
+export type ShowcaseSlot =
+  | "web.home.hero"
+  | "web.home.inspiration"
+  | "wechat.home.hero"
+  | "wechat.home.inspiration"
+  | "alipay.home.hero"
+  | "alipay.home.inspiration";
+
+export interface ShowcasePublishMetadata {
+  title: string;
+  summary?: string;
+  altText: string;
+  contentType: ShowcaseContentType;
+  sourceReference: string;
+  publicPrompt?: string;
+  actionType?: ShowcaseActionType;
+  actionTarget?: string;
+  generationMeta?: Record<string, string>;
+  tags?: string[];
+  placements: Array<{
+    slot: ShowcaseSlot;
+    order: number;
+    objectPosition?: string;
+  }>;
+  imageWidth?: number;
+  imageHeight?: number;
+  publish: boolean;
+}
+
+export interface ShowcasePublishResult {
+  created: boolean;
+  item: {
+    code: string;
+    title: string;
+    imageUrl: string;
+    status: "draft" | "published" | "archived";
+  };
 }
 
 export interface CompressConfig {

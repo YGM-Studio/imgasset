@@ -3,7 +3,15 @@ import { homedir } from "node:os";
 import { dirname, resolve } from "node:path";
 import { z } from "zod";
 import { CliError } from "./errors.js";
-import type { AppConfig, PlannerProfile, PlannerProvider, Profile, ProjectConfig, SecretConfig } from "./types.js";
+import type {
+  AppConfig,
+  PlannerProfile,
+  PlannerProvider,
+  Profile,
+  ProjectConfig,
+  SecretConfig,
+  ShowcaseProfile
+} from "./types.js";
 
 const profileSchema = z.object({
   baseURL: z.string().url().optional(),
@@ -29,16 +37,24 @@ const plannerProfileSchema = z.object({
   retries: z.number().int().min(0).optional()
 });
 
+const showcaseProfileSchema = z.object({
+  baseURL: z.string().url(),
+  timeoutSeconds: z.number().int().positive().optional()
+});
+
 const appConfigSchema = z.object({
   defaultProfile: z.string().min(1).optional(),
   profiles: z.record(z.string(), profileSchema).default({}),
   defaultPlanner: z.string().min(1).optional(),
-  planners: z.record(z.string(), plannerProfileSchema).default({})
+  planners: z.record(z.string(), plannerProfileSchema).default({}),
+  defaultShowcase: z.string().min(1).optional(),
+  showcases: z.record(z.string(), showcaseProfileSchema).default({})
 });
 
 const secretConfigSchema = z.object({
   profiles: z.record(z.string(), z.object({ apiKey: z.string().min(1) })).default({}),
-  planners: z.record(z.string(), z.object({ apiKey: z.string().min(1) })).default({})
+  planners: z.record(z.string(), z.object({ apiKey: z.string().min(1) })).default({}),
+  showcases: z.record(z.string(), z.object({ token: z.string().min(1) })).default({})
 });
 
 const projectConfigSchema = z.object({
@@ -72,7 +88,7 @@ export function secretsPath(env: NodeJS.ProcessEnv = process.env): string {
 }
 
 export async function readAppConfig(path: string): Promise<AppConfig> {
-  const value = await readJson(path, { profiles: {}, planners: {} });
+  const value = await readJson(path, { profiles: {}, planners: {}, showcases: {} });
   return appConfigSchema.parse(value);
 }
 
@@ -81,7 +97,7 @@ export async function writeAppConfig(path: string, config: AppConfig): Promise<v
 }
 
 export async function readSecretConfig(path: string): Promise<SecretConfig> {
-  const value = await readJson(path, { profiles: {}, planners: {} });
+  const value = await readJson(path, { profiles: {}, planners: {}, showcases: {} });
   return secretConfigSchema.parse(value);
 }
 
@@ -112,6 +128,14 @@ export function validateProfile(profile: Profile): Profile {
 export function validatePlannerProfile(profile: PlannerProfile): PlannerProfile {
   const parsed = plannerProfileSchema.parse(profile);
   if (parsed.baseURL && !parsed.baseURL.startsWith("https://")) {
+    throw new CliError("baseURL must use https.");
+  }
+  return parsed;
+}
+
+export function validateShowcaseProfile(profile: ShowcaseProfile): ShowcaseProfile {
+  const parsed = showcaseProfileSchema.parse(profile);
+  if (!parsed.baseURL.startsWith("https://")) {
     throw new CliError("baseURL must use https.");
   }
   return parsed;
@@ -164,6 +188,18 @@ export function resolvePlannerApiKey({
 }): string | null {
   const providerKey = provider === "openai" ? env.OPENAI_API_KEY : env.DEEPSEEK_API_KEY;
   return env.IMGASSET_PLANNER_API_KEY || providerKey || secrets.planners[plannerName]?.apiKey || null;
+}
+
+export function resolveShowcaseToken({
+  showcaseName,
+  secrets,
+  env
+}: {
+  showcaseName: string;
+  secrets: SecretConfig;
+  env: NodeJS.ProcessEnv;
+}): string | null {
+  return env.IMGASSET_SHOWCASE_TOKEN || secrets.showcases[showcaseName]?.token || null;
 }
 
 async function readJson(path: string, fallback: unknown): Promise<unknown> {
