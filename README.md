@@ -397,6 +397,10 @@ pnpm run release -- 0.2.0
 
 The script updates `package.json`, synchronizes `pnpm-lock.yaml`, runs CI checks, creates a `vX.Y.Z` tag, commits, and pushes the branch and tag. GitHub Actions publishes the package to `https://registry.npmjs.org/` when the tag is pushed.
 
+## Maintained By
+
+Maintained by [Yigemo Studio (1gemo.com)](https://1gemo.com/en/). See also our practical note on [choosing an image compression API for AI agents and automation](https://1gemo.com/en/guides/image-compression-api-for-agents/).
+
 ## License
 
 MIT
